@@ -47,11 +47,19 @@ def fetch_json(url: str) -> dict:
         return json.loads(resp.read().decode("utf-8"))
 
 
-def head_ok(url: str) -> bool:
-    req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": UA})
+def url_exists(url: str) -> bool:
+    """探测文件是否存在。
+
+    不用 HEAD：对象存储/CDN 在 CI 出口常对 HEAD 返回 403/405 或直接断开，
+    本地能通、runner 上失败的情况真实发生过。改用 Range GET（只取 1 字节），
+    200/206 都算存在，对 CDN 更友好。
+    """
+    req = urllib.request.Request(url, headers={"User-Agent": UA, "Range": "bytes=0-0"})
     try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            return 200 <= resp.status < 400
+        with urllib.request.urlopen(req, timeout=25) as resp:
+            return resp.status in (200, 206)
+    except urllib.error.HTTPError as exc:
+        return exc.code in (200, 206)
     except Exception:
         return False
 
@@ -86,14 +94,20 @@ def main() -> int:
     x64_path = find_path(files, ARCH_PACKAGES["x64"])
     if args.version or not x64_path:
         base_url = f"{DOWNLOAD_ROOT}/{version}"
+        # 钉版本时接口只给最新一版的 filePath，只能按约定路径逐个探测
+        available = {
+            arch: f"{base_url}/{pkg}"
+            for arch, pkg in ARCH_PACKAGES.items()
+            if url_exists(f"{base_url}/{pkg}")
+        }
     else:
         base_url = x64_path[: -len("/" + ARCH_PACKAGES["x64"])]
-
-    available: dict[str, str] = {}
-    for arch, pkg in ARCH_PACKAGES.items():
-        url = f"{base_url}/{pkg}"
-        if head_ok(url):
-            available[arch] = url
+        # 正常路径：接口已列出全部产物，直接用，零额外请求（最稳）
+        available = {
+            arch: path
+            for arch, pkg in ARCH_PACKAGES.items()
+            if (path := find_path(files, pkg))
+        }
 
     if "x64" not in available:
         print(f"ERROR: 版本 {version} 没有可用的 x64 客户端包（{base_url}）", file=sys.stderr)
