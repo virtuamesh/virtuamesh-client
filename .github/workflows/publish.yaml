@@ -216,10 +216,17 @@ jobs:
           BASE_URL: ${{ needs.check.outputs.base_url }}
         run: |
           set -euo pipefail
+          set +e
           docker build \
             --build-arg VM_VERSION="${VERSION}" \
             --build-arg VM_BASE_URL="${BASE_URL}" \
-            -t "${IMAGE}:${VERSION}" .
+            -t "${IMAGE}:${VERSION}" . 2>&1 | tee build.log
+          rc=${PIPESTATUS[0]}
+          set -e
+          if [ "${rc}" != "0" ]; then
+            echo "::error title=Docker build failed (client)::$(tail -n 25 build.log | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+            exit "${rc}"
+          fi
           docker image inspect "${IMAGE}:${VERSION}" --format '  镜像大小: {{.Size}} bytes'
 
       - name: 冒烟测试（验证二进制可执行 + 入口脚本行为）
