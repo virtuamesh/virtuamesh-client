@@ -242,7 +242,7 @@ jobs:
           set -e
           echo "$out" | tail -n 30
           if [ "$rc" != "78" ]; then
-            echo "::error::未注册状态下期望退出码 78，实际 $rc"
+            echo "::error title=client smoke A failed (rc=$rc)::$(printf '%s' "$out" | tail -n 18 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
             exit 1
           fi
           echo "$out" | grep -q "节点仍未注册" || { echo "::error::缺少引导提示"; exit 1; }
