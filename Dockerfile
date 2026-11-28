@@ -4,8 +4,8 @@
 # 把官方 Linux 客户端的 virtuamesh-linux-<arch>.tar.gz 解包进镜像，容器启动即
 # `virtuamesh up` 接入 mesh。不在容器内编译源码。
 #
-# 基底：mcr.microsoft.com/dotnet/runtime-deps:10.0-bookworm-slim
-#       = Debian 12 (bookworm) slim + .NET 自包含程序的原生依赖。
+# 基底：mcr.microsoft.com/dotnet/runtime-deps:10.0-noble
+#       = Ubuntu 24.04 LTS (noble) + .NET 自包含程序的原生依赖。
 #
 # 架构：官方提供 x64 / arm64 / arm(v7) 三个 Linux 客户端包，因此本镜像支持
 #       linux/amd64、linux/arm64、linux/arm/v7（由 TARGETARCH 自动选包）。
@@ -15,7 +15,7 @@
 #   · 建议 userspace WireGuard 模式（默认），不需要宿主内核模块
 # =============================================================================
 
-ARG BASE_IMAGE=mcr.microsoft.com/dotnet/runtime-deps:10.0-bookworm-slim
+ARG BASE_IMAGE=mcr.microsoft.com/dotnet/runtime-deps:10.0-noble
 FROM ${BASE_IMAGE}
 
 ARG VM_VERSION=unknown
@@ -30,7 +30,7 @@ LABEL org.opencontainers.image.title="VirtuaMesh Client" \
       org.opencontainers.image.source="https://github.com/virtuamesh/virtuamesh-client" \
       org.opencontainers.image.vendor="VirtuaMesh" \
       org.opencontainers.image.licenses="LicenseRef-VirtuaMesh-EULA" \
-      org.opencontainers.image.base.name="docker.io/library/debian:bookworm-slim"
+      org.opencontainers.image.base.name="docker.io/library/ubuntu:noble"
 
 ENV DEBIAN_FRONTEND=noninteractive \
     DOTNET_EnableDiagnostics=0 \

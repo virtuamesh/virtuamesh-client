@@ -5,7 +5,7 @@
 把 **VirtuaMesh 客户端**（CLI + 本地控制 API + 用户态 WireGuard）打包成容器镜像，让 Linux 容器/服务器接入 mesh 网络。
 
 - 镜像内容来自**官网下载页的官方安装包** `virtuamesh-linux-<arch>.tar.gz`，构建时才从官网拉取，仓库内不含任何厂商二进制。
-- 基底是 **Debian 12 (bookworm) slim**（`mcr.microsoft.com/dotnet/runtime-deps:10.0-bookworm-slim`），客户端是 self-contained 发布，自带 .NET 运行时。
+- 基底是 **Ubuntu 24.04 LTS (noble)**（`mcr.microsoft.com/dotnet/runtime-deps:10.0-noble`），客户端是 self-contained 发布，自带 .NET 运行时。
 - 多架构：`linux/amd64`、`linux/arm64`、`linux/arm/v7`（官方三个 Linux 客户端包全覆盖）。
 - 默认 **userspace WireGuard**，宿主不需要装 wireguard 内核模块。
 
