@@ -198,10 +198,9 @@ jobs:
           python3 - >> "$GITHUB_OUTPUT" <<'PY'
           import json
           d = json.load(open("rel.json", encoding="utf-8"))
-          for k in ("version", "server_url", "web_url"):
+          for k in ("version", "base_url"):
               print(f"{k}={d.get(k, '')}")
-          print(f"url_len={len(d.get('server_url') or '')}")
-          print(f"web_len={len(d.get('web_url') or '')}")
+          print(f"url_len={len(d.get('base_url') or '')}")
           PY
           echo "解析结果长度：$(grep -o 'url_len=[0-9]*' "$GITHUB_OUTPUT" | tail -1 || true)"
 
