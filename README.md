@@ -233,7 +233,8 @@ tar czf client-backup-$(date +%F).tar.gz client-config client-data
 5. 冒烟测试：未注册状态下必须打印引导并以 78 退出；`virtuamesh version` 必须可执行
 6. `gh release create` 发版
 
-Secrets：`DOCKERHUB_USERNAME`、`DOCKERHUB_TOKEN`。
+Secrets：`DOCKERHUB_USERNAME`、`DOCKERHUB_TOKEN`（Access Token，权限 Read & Write）。
+命名空间不是 `virtuamesh` 时，用仓库变量 `DOCKERHUB_NAMESPACE` 覆盖，无需改代码。
 
 本地构建：
 
