@@ -1,0 +1,76 @@
+# =============================================================================
+# VirtuaMesh Client · Docker Compose
+# -----------------------------------------------------------------------------
+# 用法：
+#   cp .env.example .env      # 填服务端地址 + 邀请码（或账号+网络ID）
+#   docker compose up -d
+#   docker compose logs -f client
+#   docker exec -it virtuamesh-client virtuamesh status
+#
+# 容器必须能创建 TUN 设备并改路由，所以需要 NET_ADMIN + /dev/net/tun。
+# 默认 userspace WireGuard 模式：宿主不需要装 wireguard 内核模块。
+# =============================================================================
+name: virtuamesh-client
+
+services:
+  client:
+    image: ${VM_IMAGE:-virtuamesh/virtuamesh-client}:${VM_TAG:-latest}
+    container_name: virtuamesh-client
+    restart: unless-stopped
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    sysctls:
+      # 作为子网路由器 / 出口节点时需要转发
+      - net.ipv4.ip_forward=1
+      - net.ipv6.conf.all.forwarding=1
+    volumes:
+      - ./client-config:/etc/virtuamesh     # config.yaml（含节点身份与虚拟 IP）
+      - ./client-data:/var/lib/virtuamesh   # 私钥、日志、审计、流量历史
+      # 自签服务端的 CA（把 xxx.crt 放进这个目录即可自动导入信任库）
+      # - ./ca:/usr/local/share/ca-certificates/virtuamesh-extra:ro
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      # ---- 服务端 ------------------------------------------------------------
+      # 指向 VirtuaMesh 服务端；走 HTTPS 端口（默认 58443）或反代后的域名
+      VIRTUAMESH_SERVER_URL: ${VIRTUAMESH_SERVER_URL:-https://mesh.example.com:58443}
+      # ---- 注册方式（二选一，注册成功后就不再需要） --------------------------
+      # A) 邀请码
+      VIRTUAMESH_NETWORK_CODE: ${VIRTUAMESH_NETWORK_CODE:-}
+      # B) 账号 + 网络 ID
+      VIRTUAMESH_EMAIL: ${VIRTUAMESH_EMAIL:-}
+      VIRTUAMESH_PASSWORD: ${VIRTUAMESH_PASSWORD:-}
+      VIRTUAMESH_NETWORK_ID: ${VIRTUAMESH_NETWORK_ID:-}
+      # ---- 节点外观 ----------------------------------------------------------
+      VIRTUAMESH_NODE_NAME: ${VIRTUAMESH_NODE_NAME:-docker-client}
+      VIRTUAMESH_INTERFACE: ${VIRTUAMESH_INTERFACE:-virtuamesh0}
+      VIRTUAMESH_MTU: ${VIRTUAMESH_MTU:-1280}
+      # userspace（默认，无需内核模块） | kernel（需要宿主 wireguard 模块 + /lib/modules）
+      VIRTUAMESH_WIREGUARD_MODE: ${VIRTUAMESH_WIREGUARD_MODE:-userspace}
+      VIRTUAMESH_LOG_LEVEL: ${VIRTUAMESH_LOG_LEVEL:-info}
+      # 自签服务端临时用：跳过证书校验（生产请改用 CA 挂载）
+      VIRTUAMESH_ALLOW_INSECURE: ${VIRTUAMESH_ALLOW_INSECURE:-false}
+    stop_grace_period: 30s
+    # 注意：本地控制 API（52399）默认只监听 127.0.0.1，容器内可用 docker exec 访问。
+    #      要对外暴露需同时设置 VIRTUAMESH_LOCAL_API_BIND=0.0.0.0（等于把控制权限开放，
+    #      除非前面有严格鉴权，否则不要这么做）。
+    # ports:
+    #   - "52399:52399"
+
+# =============================================================================
+# 变体 A：让本机其它容器借用这条隧道（推荐给“业务容器出海”场景）
+#   业务容器写 network_mode: "service:client"，即可直接使用 mesh 内的虚拟 IP 互访。
+#
+#   services:
+#     app:
+#       image: nginx:alpine
+#       network_mode: "service:client"
+# =============================================================================
+#
+# 变体 B：把整个局域网接进 mesh（子网路由器）
+#   · 关闭 ports 段，改用 network_mode: host，让容器直接操作宿主路由表
+#   · 在管理台把该节点设为 Subnet Router 并宣告网段
+#   · 宿主需放行对应网段的转发：iptables -A FORWARD -i virtuamesh0 -j ACCEPT
+# =============================================================================

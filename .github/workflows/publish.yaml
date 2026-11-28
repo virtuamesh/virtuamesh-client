@@ -1,0 +1,280 @@
+name: publish-docker-image
+
+# =============================================================================
+# 每天检查官方下载页是否有新版本；有则构建多架构镜像并推送 + 建 GitHub Release。
+#   · 定时：03:40 UTC（北京 11:40）
+#   · 手动：可指定版本号、可强制重建、可只验证不推送
+#   · 打 tag：v1.0.20261122.222600 → 构建该版本
+#   · 推 main：**只做验证构建 + 冒烟，绝不推送镜像**
+# 需要的仓库 Secrets：DOCKERHUB_USERNAME / DOCKERHUB_TOKEN
+#   —— 没配也不会失败：自动降级为「构建 + 冒烟」的验证模式
+# =============================================================================
+
+on:
+  schedule:
+    - cron: "40 3 * * *"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "指定版本号（如 1.0.20261122.222600；留空=跟随下载页最新）"
+        required: false
+        default: ""
+      force:
+        description: "即使 Docker Hub 已有同版本 tag 也重新构建"
+        type: boolean
+        default: false
+      push_image:
+        description: "构建成功后推送到 Docker Hub / GHCR（取消勾选=只构建+冒烟）"
+        type: boolean
+        default: true
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: publish-docker-image
+  cancel-in-progress: false
+
+env:
+  IMAGE: virtuamesh/virtuamesh-client
+  GHCR_IMAGE: ghcr.io/${{ github.repository_owner }}/virtuamesh-client
+
+jobs:
+  check:
+    name: 检查上游版本
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      base_url: ${{ steps.resolve.outputs.base_url }}
+      platforms: ${{ steps.resolve.outputs.platforms }}
+      archs: ${{ steps.resolve.outputs.archs }}
+      build: ${{ steps.decide.outputs.build }}
+      reason: ${{ steps.decide.outputs.reason }}
+      can_push: ${{ steps.decide.outputs.can_push }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 解析官方下载页
+        id: resolve
+        env:
+          PIN_VERSION: ${{ github.event_name == 'push' && github.ref_type == 'tag' && github.ref_name || inputs.version }}
+        run: |
+          set -euo pipefail
+          pin="${PIN_VERSION#v}"
+          if [ -n "${pin}" ]; then
+            python3 scripts/resolve-release.py --version "${pin}"
+          else
+            python3 scripts/resolve-release.py
+          fi
+
+      - name: 判断是否需要构建
+        id: decide
+        env:
+          VERSION: ${{ steps.resolve.outputs.version }}
+          FORCE: ${{ github.event_name == 'workflow_dispatch' && inputs.force || 'false' }}
+          PINNED: ${{ (github.event_name == 'workflow_dispatch' && inputs.version != '') || github.ref_type == 'tag' }}
+          HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_TOKEN != '' }}
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          INPUT_PUSH: ${{ inputs.push_image }}
+        run: |
+          set -euo pipefail
+
+          can_push=true
+          if [ "${HAS_DOCKERHUB}" != "true" ]; then
+            can_push=false
+            echo "::notice::未配置 DOCKERHUB_TOKEN，降级为验证模式（只构建 + 冒烟，不推送）"
+          fi
+          if [ "${EVENT}" = "push" ] && [ "${REF_TYPE}" = "branch" ]; then
+            can_push=false
+            echo "::notice::分支推送只做验证构建，不推送镜像"
+          fi
+          if [ "${EVENT}" = "workflow_dispatch" ] && [ "${INPUT_PUSH}" = "false" ]; then
+            can_push=false
+            echo "::notice::已取消 push_image，只构建 + 冒烟"
+          fi
+          echo "can_push=${can_push}" >> "$GITHUB_OUTPUT"
+
+          if [ -z "${VERSION}" ]; then
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            echo "reason=未解析到版本号" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 \
+            "https://hub.docker.com/v2/repositories/${IMAGE}/tags/${VERSION}" || echo "000")
+
+          if [ "${code}" = "200" ] && [ "${FORCE}" != "true" ] && [ "${PINNED}" != "true" ] && [ "${can_push}" = "true" ]; then
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            echo "reason=${IMAGE}:${VERSION} 已存在，跳过" >> "$GITHUB_OUTPUT"
+            echo "::notice::镜像已是最新（${VERSION}），跳过构建"
+            exit 0
+          fi
+
+          echo "build=true" >> "$GITHUB_OUTPUT"
+          echo "reason=Docker Hub tag 查询结果=${code}，can_push=${can_push}，开始构建 ${VERSION}" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: 构建并推送
+    needs: check
+    if: needs.check.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 打印上游信息
+        run: |
+          {
+            echo "### VirtuaMesh Client ${VERSION}"
+            echo ""
+            echo "| 项 | 值 |"
+            echo "| --- | --- |"
+            echo "| 版本 | \`${VERSION}\` |"
+            echo "| 下载目录 | ${BASE_URL} |"
+            echo "| 架构 | ${ARCHS} |"
+            echo "| 平台 | ${PLATFORMS} |"
+            echo "| 判断依据 | ${REASON} |"
+            echo "| 模式 | $([ "${CAN_PUSH}" = "true" ] && echo '构建并推送（多架构）' || echo '仅验证（不推送）') |"
+          } >> "$GITHUB_STEP_SUMMARY"
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+          BASE_URL: ${{ needs.check.outputs.base_url }}
+          ARCHS: ${{ needs.check.outputs.archs }}
+          PLATFORMS: ${{ needs.check.outputs.platforms }}
+          REASON: ${{ needs.check.outputs.reason }}
+          CAN_PUSH: ${{ needs.check.outputs.can_push }}
+
+      - uses: docker/setup-qemu-action@v3
+        if: needs.check.outputs.can_push == 'true'
+
+      - uses: docker/setup-buildx-action@v3
+        if: needs.check.outputs.can_push == 'true'
+
+      - name: 登录 Docker Hub
+        if: needs.check.outputs.can_push == 'true'
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: 登录 GHCR
+        if: needs.check.outputs.can_push == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 生成标签
+        id: meta
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          minor="${VERSION%.*.*}"
+          {
+            echo "tags<<EOF"
+            echo "${IMAGE}:${VERSION}"
+            echo "${IMAGE}:${minor}"
+            echo "${IMAGE}:latest"
+            echo "${GHCR_IMAGE}:${VERSION}"
+            echo "${GHCR_IMAGE}:latest"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+          echo "minor=${minor}" >> "$GITHUB_OUTPUT"
+
+      - name: 构建并推送（多架构）
+        if: needs.check.outputs.can_push == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: ${{ needs.check.outputs.platforms }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          build-args: |
+            VM_VERSION=${{ needs.check.outputs.version }}
+            VM_BASE_URL=${{ needs.check.outputs.base_url }}
+          labels: |
+            org.opencontainers.image.version=${{ needs.check.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          provenance: true
+          sbom: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # 无 registry 凭据时的验证构建：只构建宿主架构，产物留本地供冒烟
+      - name: 构建镜像（验证模式，不推送）
+        if: needs.check.outputs.can_push != 'true'
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+          BASE_URL: ${{ needs.check.outputs.base_url }}
+        run: |
+          set -euo pipefail
+          docker build \
+            --build-arg VM_VERSION="${VERSION}" \
+            --build-arg VM_BASE_URL="${BASE_URL}" \
+            -t "${IMAGE}:${VERSION}" .
+          docker image inspect "${IMAGE}:${VERSION}" --format '  镜像大小: {{.Size}} bytes'
+
+      - name: 冒烟测试（验证二进制可执行 + 入口脚本行为）
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          # amd64 上直接跑：没有 node 凭据时必须给出明确提示并以 78 退出（而不是崩栈）
+          set +e
+          out=$(docker run --rm --cap-add NET_ADMIN --cap-add NET_RAW \
+            "${IMAGE}:${VERSION}" 2>&1)
+          rc=$?
+          set -e
+          echo "$out" | tail -n 30
+          if [ "$rc" != "78" ]; then
+            echo "::error::未注册状态下期望退出码 78，实际 $rc"
+            exit 1
+          fi
+          echo "$out" | grep -q "节点仍未注册" || { echo "::error::缺少引导提示"; exit 1; }
+          # 二进制本身要能跑
+          docker run --rm --entrypoint /opt/virtuamesh/virtuamesh "${IMAGE}:${VERSION}" version
+
+      - name: 创建 GitHub Release
+        if: needs.check.outputs.can_push == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.check.outputs.version }}
+          BASE_URL: ${{ needs.check.outputs.base_url }}
+          ARCHS: ${{ needs.check.outputs.archs }}
+          MINOR: ${{ steps.meta.outputs.minor }}
+        run: |
+          set -euo pipefail
+          tag="v${VERSION}"
+          if gh release view "${tag}" >/dev/null 2>&1; then
+            echo "Release ${tag} 已存在，跳过"
+            exit 0
+          fi
+          cat > notes.md <<EOF
+          VirtuaMesh Client **${VERSION}** 容器镜像已发布（架构：${ARCHS}）。
+
+          - Docker Hub：\`${IMAGE}:${VERSION}\`、\`${IMAGE}:${MINOR}\`、\`${IMAGE}:latest\`
+          - GHCR：\`${GHCR_IMAGE}:${VERSION}\`
+          - 官方安装包目录：${BASE_URL}
+
+          \`\`\`bash
+          docker run -d --name virtuamesh-client \\
+            --cap-add NET_ADMIN --cap-add NET_RAW \\
+            --device /dev/net/tun \\
+            -v ./client-config:/etc/virtuamesh \\
+            -v ./client-data:/var/lib/virtuamesh \\
+            -e VIRTUAMESH_SERVER_URL=https://mesh.example.com:58443 \\
+            -e VIRTUAMESH_NETWORK_CODE=XXXXXX \\
+            ${IMAGE}:${VERSION}
+          \`\`\`
+
+          端口与环境变量说明见 README。
+          EOF
+          gh release create "${tag}" --title "VirtuaMesh Client ${VERSION}" --notes-file notes.md
