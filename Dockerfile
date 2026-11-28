@@ -79,11 +79,16 @@ RUN set -eux; \
     chmod +x "${APP_HOME}/virtuamesh"; \
     test -x "${APP_HOME}/virtuamesh"
 
-# 目录要先建好：`version` 命令会往数据目录写审计日志
+# 目录要先建好：`version` 会往数据目录写审计日志、并可能初始化一份默认配置。
+# 注意：自检必须用临时目录，否则会在镜像里留下空的 /etc/virtuamesh/config.yaml，
+# 运行期入口脚本会误判为「已有配置」而跳过初始化。
 RUN set -eux; \
     mkdir -p "${VIRTUAMESH_CONFIG_DIR}" "${VIRTUAMESH_DATA_DIR}" /run/virtuamesh; \
     chmod 700 "${VIRTUAMESH_DATA_DIR}"; \
-    "${APP_HOME}/virtuamesh" version
+    VIRTUAMESH_CONFIG_DIR=/tmp/vm-check VIRTUAMESH_DATA_DIR=/tmp/vm-check \
+        "${APP_HOME}/virtuamesh" version; \
+    rm -rf /tmp/vm-check; \
+    test ! -e "${VIRTUAMESH_CONFIG_DIR}/config.yaml"
 
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
