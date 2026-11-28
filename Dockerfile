@@ -59,13 +59,17 @@ RUN set -eux; \
 WORKDIR ${APP_HOME}
 
 # ---- 官方客户端包 -----------------------------------------------------------
+# TARGETARCH 只有 buildx/BuildKit 会自动注入；经典 `docker build` 下为空，
+# 此时用宿主的 dpkg 架构兜底（amd64 / arm64 / armhf）。
 RUN set -eux; \
     test -n "${VM_BASE_URL}" || { echo "ERROR: 必须通过 --build-arg VM_BASE_URL 指定官方下载目录" >&2; exit 1; }; \
-    case "${TARGETARCH}" in \
+    ARCH="${TARGETARCH:-}"; \
+    if [ -z "${ARCH}" ]; then ARCH="$(dpkg --print-architecture)"; fi; \
+    case "${ARCH}" in \
         amd64) PKG_ARCH=x64 ;; \
         arm64) PKG_ARCH=arm64 ;; \
-        arm)   PKG_ARCH=arm ;; \
-        *) echo "ERROR: 不支持的 TARGETARCH=${TARGETARCH}（官方仅提供 x64/arm64/arm）" >&2; exit 1 ;; \
+        armhf|arm) PKG_ARCH=arm ;; \
+        *) echo "ERROR: 不支持的架构 ${ARCH}（官方仅提供 x64/arm64/arm）" >&2; exit 1 ;; \
     esac; \
     url="${VM_BASE_URL}/virtuamesh-linux-${PKG_ARCH}.tar.gz"; \
     echo "下载 ${url}"; \
